@@ -30,7 +30,9 @@ function loadStripeJs() {
   return window.__stripeJsPromise
 }
 
-export default function StripeCardForm({ clientSecret, amount, onSuccess, onCancel, label }) {
+export default function StripeCardForm({ clientSecret, amount, onSuccess, onCancel, label, stripeAccount }) {
+  // stripeAccount (solo entregas a domicilio): el cobro vive en la cuenta de la papelería (cargo directo).
+  // Sin este dato todo se comporta exactamente igual que antes.
   const [ready, setReady] = useState(false)
   const [loadFailed, setLoadFailed] = useState(false)
   const [processing, setProcessing] = useState(false)
@@ -48,7 +50,7 @@ export default function StripeCardForm({ clientSecret, amount, onSuccess, onCanc
     setReady(false); setLoadFailed(false); setComplete(false)
     loadStripeJs().then(Stripe => {
       if (cancelled || !mountRef.current) return
-      const stripe = Stripe(STRIPE_PK, { locale: 'es-419' })
+      const stripe = Stripe(STRIPE_PK, { locale: 'es-419', ...(stripeAccount ? { stripeAccount } : {}) })
       const elements = stripe.elements({
         clientSecret,
         locale: 'es-419',
@@ -76,7 +78,7 @@ export default function StripeCardForm({ clientSecret, amount, onSuccess, onCanc
       try { paymentEl?.destroy() } catch {}
       stripeRef.current = null; elementsRef.current = null
     }
-  }, [clientSecret])
+  }, [clientSecret, stripeAccount])
 
   const handlePay = async () => {
     const stripe = stripeRef.current, elements = elementsRef.current
@@ -105,6 +107,7 @@ export default function StripeCardForm({ clientSecret, amount, onSuccess, onCanc
       setCardError('Tu banco está procesando el pago. En unos momentos se refleja; no vuelvas a pagar.')
     } else {
       setProcessing(false)
+      if (stripeAccount) setCardError('No pudimos completar el pago. No se cobró nada hasta que veas la confirmación. Intenta de nuevo o usa otra tarjeta.')
     }
   }
 

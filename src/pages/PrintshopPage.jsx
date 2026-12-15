@@ -7,6 +7,7 @@ import StripeCardForm from '../components/StripeCardForm'
 import LocationMapPicker from '../components/LocationMapPicker'
 import AppModal from '../components/AppModal'
 import QrScanner from '../components/QrScanner'
+import ShopDeliveryCard from '../components/ShopDeliveryCard'
 import OrderItemRows from '../components/OrderItemRows'
 import { DAY_KEYS, DAY_LABELS, DEFAULT_HOURS } from '../lib/hours'
 
@@ -310,7 +311,7 @@ export default function PrintshopPage({ session }) {
         ? <ReviewsTab shop={shop} />
         : tab === 'profile'
         ? <PrintshopProfileTab shop={shop} session={session} onSupport={() => setShowSupport(true)} onTutorial={() => setShowTutorial(true)} onReload={loadShop} />
-        : <ConfigTab shop={shop} services={services}
+        : <ConfigTab shop={shop} session={session} services={services}
             onServicesChange={setServices}
             onSaved={async () => {
               // Recargar services frescos del padre para que al remontar ConfigTab
@@ -1803,7 +1804,7 @@ function ShopSubscriptionCard({ shop, onReload }) {
   return null // 'canceled' / 'bloqueada' — el paywall se encarga cuando corresponda
 }
 
-function ConfigTab({ shop, services, onServicesChange, onSaved }) {
+function ConfigTab({ shop, session, services, onServicesChange, onSaved }) {
   const [name, setName] = useState(shop.name)
   const [hours, setHours] = useState(() => {
     const h = shop.hours ?? DEFAULT_HOURS
@@ -2057,6 +2058,7 @@ function ConfigTab({ shop, services, onServicesChange, onSaved }) {
 
       {/* Tienda */}
       <StoreProductsCard shopId={shop.id} />
+      <ShopDeliveryCard shop={shop} session={session} />
 
       {/* Ubicación */}
       <div className="card">

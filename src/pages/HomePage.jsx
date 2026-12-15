@@ -6,6 +6,8 @@ import { calculateOrderTotal } from '../lib/pricing'
 import { isImageFile } from '../lib/imageService'
 import { serviceLabel } from '../lib/services'
 import AppModal from '../components/AppModal'
+import DeliveryCheckout from '../components/DeliveryCheckout'
+import { deliveryEligibility } from '../lib/delivery'
 
 export default function HomePage({ session, onNavigate, draft, onUpdateDraft, onClearDraft, onShowTutorial }) {
   const [shops,    setShops]    = useState([])
@@ -333,6 +335,9 @@ export default function HomePage({ session, onNavigate, draft, onUpdateDraft, on
 function ShopCard({ shop, serviceIcons, Stars, isSelected, onSelect, draft, session, user, onClearDraft, onNavigate, onUpdateDraft }) {
   const [sending, setSending] = useState(false)
   const [modal, setModal] = useState(null) // { type, title?, message, onClose? } | null
+  const [showDetails, setShowDetails] = useState(false)
+  const [deliveryOpts, setDeliveryOpts] = useState(null) // { available, shop_ready } — solo informativo; el servidor decide al cobrar
+  const [showDelivery, setShowDelivery] = useState(false)
   const services = shop.printshop_services?.filter(s => s.enabled) ?? []
 
   const { totalPages, total, selectedService, items: priceItems } = calculateOrderTotal({
@@ -345,6 +350,13 @@ function ShopCard({ shop, serviceIcons, Stars, isSelected, onSelect, draft, sess
   const storeItems = isSelected ? (draft.storeItems ?? []) : []
   const storeTotal = storeItems.reduce((sum, it) => sum + it.price * it.quantity, 0)
   const grandTotal = total + storeTotal
+
+  // Vista compacta (12/12/2026): con papelería elegida Y documento cargado el
+  // usuario ya va en el último paso. Los detalles de la papelería (servicios,
+  // Cómo llegar, Reportar) se esconden detrás de "Ver detalles" para que el
+  // avance (documento, total y botón Enviar) sea lo primero que se ve.
+  const inSummary = isSelected && draft.files.length > 0
+  const compact = inSummary && !showDetails
 
   // Desglose por archivo para guardar en la base de datos (columna
   // image_items) — construido directo de los archivos reales, no del
@@ -389,6 +401,13 @@ function ShopCard({ shop, serviceIcons, Stars, isSelected, onSelect, draft, sess
       } : {}),
     }
   })
+
+  useEffect(() => {
+    if (!isSelected) return
+    let alive = true
+    supabase.rpc('delivery_options', { p_shop_id: shop.id }).then(({ data, error }) => { if (alive) setDeliveryOpts(error ? null : data) })
+    return () => { alive = false }
+  }, [isSelected, shop.id])
 
   const handleSend = async (e) => {
     e.stopPropagation()
@@ -461,7 +480,23 @@ function ShopCard({ shop, serviceIcons, Stars, isSelected, onSelect, draft, sess
         </span>
       </div>
 
+      {/* Resumen del pedido en curso (solo en vista compacta) */}
+      {compact && (
+        <div style={{
+          display:'flex', alignItems:'center', gap:8, marginTop:10, padding:'8px 10px',
+          background:'var(--bg)', borderRadius:'var(--radius-md)', border:'1px solid var(--border-light)',
+          fontSize:13, color:'var(--text-secondary)',
+        }}>
+          <i className="ti ti-file-check" style={{ fontSize:16, color:'var(--green)' }} />
+          <span style={{ flex:1 }}>
+            Tu pedido: {draft.files.length} {draft.files.length === 1 ? 'archivo' : 'archivos'} · {totalPages} {totalPages === 1 ? 'hoja' : 'hojas'}
+          </span>
+          <strong style={{ color:'var(--text-primary)' }}>${grandTotal.toFixed(2)}</strong>
+        </div>
+      )}
+
       {/* Services chips */}
+      {!compact && (
       <div style={{ display:'flex', flexWrap:'wrap', gap:6, marginTop:10 }}>
         {services.map(s => {
           const preset = serviceIcons[s.service_type]
@@ -480,8 +515,10 @@ function ShopCard({ shop, serviceIcons, Stars, isSelected, onSelect, draft, sess
           )
         })}
       </div>
+      )}
 
-      {/* Elegir */}
+      {/* Elegir (en vista compacta la papelería ya se ve elegida arriba, con "Cambiar") */}
+      {!compact && (
       <button
         onClick={e => { e.stopPropagation(); onSelect() }}
         style={{
@@ -496,6 +533,7 @@ function ShopCard({ shop, serviceIcons, Stars, isSelected, onSelect, draft, sess
         <i className={`ti ${isSelected ? 'ti-circle-check-filled' : 'ti-circle-check'}`} style={{ fontSize:16 }} />
         {isSelected ? 'Elegida' : 'Elegir'}
       </button>
+      )}
 
       {isSelected && draft.files.length > 0 && (
         !selectedService ? (
@@ -531,6 +569,22 @@ function ShopCard({ shop, serviceIcons, Stars, isSelected, onSelect, draft, sess
           </button>
         )
       )}
+      {isSelected && draft.files.length > 0 && selectedService && deliveryOpts?.available && deliveryOpts?.shop_ready && (() => {
+        const el = deliveryEligibility({ items: priceItems, services, orientation: draft.orientation })
+        return (
+          <>
+            <button onClick={e => { e.stopPropagation(); if (!el.ok) setModal({ type: 'info', title: 'A domicilio', message: el.reason }); else setShowDelivery(true) }}
+              className="btn-outline" style={{ marginTop: 8, opacity: el.ok ? 1 : 0.6 }}>
+              <i className="ti ti-motorbike" style={{ fontSize: 16 }} /> Que me lo lleven a domicilio
+            </button>
+            {showDelivery && el.ok && (
+              <DeliveryCheckout session={session} user={user} shop={shop} services={services} draft={draft}
+                pricing={{ items: priceItems, total, totalPages }} storeItems={storeItems}
+                onClose={() => setShowDelivery(false)} onDone={() => { setShowDelivery(false); onClearDraft(); onNavigate('history') }} />
+            )}
+          </>
+        )
+      })()}
       {isSelected && draft.files.length === 0 && (
         <p style={{ fontSize: 12, color: 'var(--text-muted)', textAlign: 'center', marginTop: 8 }}>
           Sube tu documento para poder enviarlo aquí
@@ -540,8 +594,24 @@ function ShopCard({ shop, serviceIcons, Stars, isSelected, onSelect, draft, sess
       {/* Tienda — oculta hasta que se elige esta papelería específica */}
       {isSelected && <ShopStoreSection shopId={shop.id} storeItems={storeItems} onUpdateDraft={onUpdateDraft} />}
 
+      {/* Mostrar / ocultar detalles de la papelería (solo cuando ya va en el último paso) */}
+      {inSummary && (
+        <button
+          onClick={e => { e.stopPropagation(); setShowDetails(v => !v) }}
+          style={{
+            width:'100%', marginTop:8, padding:'8px 0', background:'none', border:'none',
+            color:'var(--text-secondary)', fontSize:12, fontWeight:700, cursor:'pointer',
+            display:'flex', alignItems:'center', justifyContent:'center', gap:4,
+          }}
+        >
+          {showDetails ? 'Ocultar detalles de la papelería' : 'Ver detalles de la papelería'}
+          <i className={`ti ${showDetails ? 'ti-chevron-up' : 'ti-chevron-down'}`} style={{ fontSize:14 }} />
+        </button>
+      )}
+
       {/* Expanded detail */}
-      {/* Cómo llegar y Reportar — siempre visibles */}
+      {/* Cómo llegar y Reportar — visibles, salvo en la vista compacta */}
+      {!compact && (
       <div style={{ display:'flex', gap:8, marginTop:10 }}>
         <button
           onClick={e => { e.stopPropagation(); window.open(`https://www.google.com/maps/dir/?api=1&destination=${shop.latitude},${shop.longitude}`, '_blank') }}
@@ -562,6 +632,7 @@ function ShopCard({ shop, serviceIcons, Stars, isSelected, onSelect, draft, sess
           <i className="ti ti-flag" style={{ fontSize:15 }} /> Reportar
         </button>
       </div>
+      )}
 
       <AppModal
         open={!!modal}
