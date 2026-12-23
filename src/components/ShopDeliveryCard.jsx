@@ -42,7 +42,7 @@ export default function ShopDeliveryCard({ shop, session }) {
     setBusy(true); setMsg('')
     const { body } = await call({ action: 'start', contact_email: session?.user?.email && !session.user.email.endsWith('@pliego.com') ? session.user.email : undefined })
     if (body?.ok && body.url) { window.location.href = body.url; return }   // Stripe aloja SOLO el registro de la papelería (datos fiscales y bancarios); el pago del cliente nunca sale de Pliego
-    setMsg(body?.message ?? 'No pudimos abrir Stripe. Intenta de nuevo.'); setBusy(false)
+    setMsg((body?.message ?? 'No pudimos abrir Stripe. Intenta de nuevo.') + (body?.detail ? ` [${body.detail}]` : '')); setBusy(false)
   }, [session])
 
   useEffect(() => {

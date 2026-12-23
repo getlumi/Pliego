@@ -26,7 +26,14 @@ export interface Deps { db: Db; stripeKey: string; fetchFn: typeof fetch; origin
 
 const CORS = { 'Access-Control-Allow-Origin': '*', 'Access-Control-Allow-Headers': 'authorization, x-client-info, apikey, content-type' }
 const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status, headers: { ...CORS, 'Content-Type': 'application/json' } })
-const fail = (status: number, code: string, message: string) => json({ ok: false, code, message }, status)
+const fail = (status: number, code: string, message: string, detail?: string) => json({ ok: false, code, message, ...(detail ? { detail } : {}) }, status)
+// Motivo que devolvió Stripe (tipo, código y mensaje; sin llaves): ayuda a diagnosticar en pruebas y queda en los logs de la función.
+function stripeDetail(r: { status: number; data: any }): string {
+  const e = r.data?.error ?? r.data
+  const txt = `HTTP ${r.status} ${e?.type ?? ''} ${e?.code ?? ''} ${e?.message ?? ''}`.replace(/\s+/g, ' ').trim().slice(0, 400)
+  console.error('stripe-shop-onboarding stripe error:', txt)
+  return txt
+}
 const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/
 
 export function baseUrl(settings: Record<string, string>, origin: string | null | undefined): string | null {
@@ -91,7 +98,7 @@ export async function handle(req: Request, deps: Deps): Promise<Response> {
           configuration: { merchant: { capabilities: { card_payments: { requested: true } } } },
           defaults: { currency: 'mxn', responsibilities: { fees_collector: 'stripe', losses_collector: 'stripe' }, locales: ['es-MX'] },
         }, `shop-account-${shop.id}`)
-        if (!created.ok || !created.data?.id) return fail(502, 'stripe', 'No pudimos conectar con Stripe. Intenta de nuevo en unos minutos; no se cobró nada.')
+        if (!created.ok || !created.data?.id) return fail(502, 'stripe', 'No pudimos conectar con Stripe. Intenta de nuevo en unos minutos; no se cobró nada.', stripeDetail(created))
         accountId = created.data.id as string
         await db.saveAccountId(shop.id, accountId)
       }
@@ -99,14 +106,14 @@ export async function handle(req: Request, deps: Deps): Promise<Response> {
         account: accountId,
         use_case: { type: 'account_onboarding', account_onboarding: { collection_options: { fields: 'eventually_due' }, return_url: `${base}/?stripe=return`, refresh_url: `${base}/?stripe=refresh` } },
       })
-      if (!link.ok || !link.data?.url) return fail(502, 'stripe', 'No pudimos generar tu enlace de Stripe. Vuelve a intentarlo; es gratis y puedes repetirlo.')
+      if (!link.ok || !link.data?.url) return fail(502, 'stripe', 'No pudimos generar tu enlace de Stripe. Vuelve a intentarlo; es gratis y puedes repetirlo.', stripeDetail(link))
       return json({ ok: true, url: link.data.url })
     }
 
     case 'status': {
       if (!acct?.stripe_account_id) return json({ ok: true, state: acct?.delivery_approved ? 'sin_cuenta' : 'no_habilitada', charges_enabled: false })
       const r = await stripeV2(deps, 'GET', `/v2/core/accounts/${encodeURIComponent(acct.stripe_account_id)}?include[]=configuration.merchant&include[]=requirements`)
-      if (!r.ok || !r.data) return fail(502, 'stripe', 'No pudimos consultar a Stripe ahora. Intenta de nuevo en un momento.')
+      if (!r.ok || !r.data) return fail(502, 'stripe', 'No pudimos consultar a Stripe ahora. Intenta de nuevo en un momento.', stripeDetail(r))
       const st = readAccountState(r.data)
       await db.saveStatus(shop.id, st)
       return json({ ok: true, state: st.charges_enabled ? 'activada' : (st.details_submitted ? 'en_revision' : 'falta_informacion'), ...st })
