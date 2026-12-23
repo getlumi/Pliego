@@ -96,7 +96,7 @@ export async function handle(req: Request, deps: Deps): Promise<Response> {
           dashboard: 'full',
           identity: { country: 'mx' },
           configuration: { merchant: { capabilities: { card_payments: { requested: true } } } },
-          defaults: { currency: 'mxn', responsibilities: { fees_collector: 'stripe', losses_collector: 'stripe' }, locales: ['es-MX'] },
+          defaults: { currency: 'mxn', responsibilities: { fees_collector: 'stripe', losses_collector: 'stripe' }, locales: ['es-419'] },
         }, `shop-account-${shop.id}`)
         if (!created.ok || !created.data?.id) return fail(502, 'stripe', 'No pudimos conectar con Stripe. Intenta de nuevo en unos minutos; no se cobró nada.', stripeDetail(created))
         accountId = created.data.id as string
