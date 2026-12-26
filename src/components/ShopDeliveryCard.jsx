@@ -38,10 +38,19 @@ export default function ShopDeliveryCard({ shop, session }) {
     await load(); setBusy(false)
   }, [load])
 
-  const start = useCallback(async () => {
+  // newTab: se abre la pestaña EN EL MOMENTO del toque (así el navegador no la bloquea) y luego se le pone la dirección de Stripe.
+  // Si el navegador la bloquea, se usa la misma pestaña como respaldo. Pliego queda abierto en la pestaña original.
+  const start = useCallback(async (newTab = false) => {
     setBusy(true); setMsg('')
+    const tab = newTab ? window.open('', '_blank') : null
+    if (tab) { try { tab.document.title = 'Stripe · Pliego'; tab.document.body.innerText = 'Abriendo Stripe...' } catch {} }
     const { body } = await call({ action: 'start', contact_email: session?.user?.email && !session.user.email.endsWith('@pliego.com') ? session.user.email : undefined })
-    if (body?.ok && body.url) { window.location.href = body.url; return }   // Stripe aloja SOLO el registro de la papelería (datos fiscales y bancarios); el pago del cliente nunca sale de Pliego
+    if (body?.ok && body.url) {
+      // Stripe aloja SOLO el registro de la papelería (datos fiscales y bancarios); el pago del cliente nunca sale de Pliego
+      if (tab) { tab.location.href = body.url; setBusy(false); setMsg('¿Terminaste en la otra pestaña? Regresa aquí y se actualiza solo.'); return }
+      window.location.href = body.url; return
+    }
+    if (tab) tab.close()
     setMsg((body?.message ?? 'No pudimos abrir Stripe. Intenta de nuevo.') + (body?.detail ? ` [${body.detail}]` : '')); setBusy(false)
   }, [session])
 
@@ -55,6 +64,13 @@ export default function ShopDeliveryCard({ shop, session }) {
     })()
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [])
+
+  // Al volver a esta pestaña desde la de Stripe, se pregunta el estado a Stripe (solo si ya hay cuenta y aún no está lista).
+  useEffect(() => {
+    const onVisible = () => { if (document.visibilityState === 'visible' && acct?.stripe_account_id && acct?.delivery_approved && !acct?.charges_enabled && !busy) refreshStatus() }
+    document.addEventListener('visibilitychange', onVisible)
+    return () => document.removeEventListener('visibilitychange', onVisible)
+  }, [acct, busy, refreshStatus])
 
   const request = async () => {
     setBusy(true); setMsg('')
@@ -94,7 +110,7 @@ export default function ShopDeliveryCard({ shop, session }) {
               : acct?.details_submitted ? 'Stripe está revisando tus datos. Toca "Revisar estado" en unos minutos.'
               : 'Falta terminar tu registro en Stripe.'}
           </p>
-          <button className="btn-primary" onClick={start} disabled={busy}>{hasAccount ? 'Continuar registro en Stripe' : 'Registrarme en Stripe'}</button>
+          <button className="btn-primary" onClick={() => start(true)} disabled={busy}>{hasAccount ? 'Continuar registro en Stripe' : 'Registrarme en Stripe'}</button>
           {hasAccount && <button className="btn-outline" onClick={refreshStatus} disabled={busy} style={{ marginTop: 8 }}>Revisar estado</button>}
         </>
       )}
